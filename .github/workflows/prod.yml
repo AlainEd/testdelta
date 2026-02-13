@@ -1,0 +1,90 @@
+name: Deployment of Peak Preformance Dev Frontend
+
+on:
+  push:
+    branches:
+      - dev
+
+env:
+  CLOUDWATCH_ALARM_NAME: peak-performance-front-admin-unhealthy-hosts
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v2
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+
+    - name: Disable CloudWatch alarm during deployment
+      run: |
+        aws cloudwatch disable-alarm-actions \
+          --alarm-names "${{ env.CLOUDWATCH_ALARM_NAME }}"
+        echo "Alarm notifications disabled for deployment"
+
+    - name: Create .env
+      run: |
+        # use environment variables for ***DEV***
+        echo "NEXT_PUBLIC_URL_FRONTEND=${{ secrets.NEXT_PUBLIC_URL_FRONTEND_DEV }}" > .env
+
+        echo "NEXTAUTH_URL=${{ secrets.NEXTAUTH_URL_DEV }}" >> .env
+        echo "NEXTAUTH_SECRET=${{ secrets.NEXTAUTH_SECRET }}" >> .env
+
+        echo "NEXT_PUBLIC_ENVIROMENT=${{ secrets.NEXT_PUBLIC_ENVIROMENT_DEV }}" >> .env
+
+        echo "NEXT_PUBLIC_API_URL=${{ secrets.NEXT_PUBLIC_API_URL }}" >> .env
+
+        # S3 Bucket
+        echo "NEXT_PUBLIC_AWS_S3_BUCKET=${{ secrets.NEXT_PUBLIC_AWS_S3_BUCKET }}" >> .env
+
+        # GOOGLE
+        echo "NEXT_PUBLIC_GOOGLE_CLIENT_ID=${{ secrets.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}" >> .env
+        echo "NEXT_PUBLIC_GOOGLE_CLIENT_SECRET=${{ secrets.NEXT_PUBLIC_GOOGLE_CLIENT_SECRET }}" >> .env
+
+        # FIREBASE
+        echo "NEXT_PUBLIC_FIREBASE_API_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}" >> .env
+        echo "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}" >> .env
+        echo "NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}" >> .env
+        echo "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}" >> .env
+        echo "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}" >> .env
+        echo "NEXT_PUBLIC_FIREBASE_APP_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}" >> .env
+        
+
+    - name: Copy .env via ssh password
+      uses: appleboy/scp-action@v0.1.4
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ${{ secrets.EC2_USERNAME }}
+        key: ${{ secrets.SSH_PRIVATE_KEY }}
+        port: 22
+        source: ".env"
+        target: "/home/ubuntu/peak-preformance-frontend/"
+
+    - name: Execute commands over ssh
+      uses: appleboy/ssh-action@master
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ${{ secrets.EC2_USERNAME }}
+        key: ${{ secrets.SSH_PRIVATE_KEY }}
+        script: |
+            cd peak-preformance-frontend
+            git fetch
+            git checkout dev
+            git pull origin dev
+            sudo docker system prune -af --volumes
+            docker compose up --build -d
+
+    - name: Re-enable CloudWatch alarm after deployment
+      if: always()
+      run: |
+        aws cloudwatch enable-alarm-actions \
+          --alarm-names "${{ env.CLOUDWATCH_ALARM_NAME }}"
+        echo "Alarm notifications re-enabled"
